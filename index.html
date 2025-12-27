@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Infinite Zoom Art - Material You</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --md-sys-color-primary: #6750A4;
+            --md-sys-color-on-primary: #ffffff;
+            --md-sys-color-primary-container: #EADDFF;
+            --md-sys-color-on-primary-container: #21005D;
+            --md-sys-color-surface: #FEF7FF;
+            --md-sys-color-on-surface: #1D1B20;
+            --md-sys-color-outline: #79747E;
+        }
+
+        body {
+            font-family: 'Roboto', sans-serif;
+            background-color: var(--md-sys-color-surface);
+            margin: 0;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            cursor: crosshair;
+        }
+
+        .m3-card {
+            background: rgba(234, 221, 255, 0.9); /* primary-container mit transparenz */
+            color: var(--md-sys-color-on-primary-container);
+            border-radius: 32px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255,255,255,0.3);
+        }
+
+        /* Verstecke Scrollbars */
+        ::-webkit-scrollbar { display: none; }
+
+        canvas {
+            display: block;
+        }
+
+        .grabbing {
+            cursor: grabbing !important;
+        }
+
+        .icon-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 42px;
+            height: 42px;
+            border-radius: 50%;
+            transition: all 0.2s;
+            flex-shrink: 0;
+        }
+
+        .icon-btn:hover {
+            background-color: rgba(0, 0, 0, 0.08);
+        }
+
+        .icon-btn:active {
+            background-color: rgba(0, 0, 0, 0.15);
+            transform: scale(0.9);
+        }
+
+        #colorPicker {
+            appearance: none;
+            -webkit-appearance: none;
+            border: none;
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            background: transparent;
+        }
+        #colorPicker::-webkit-color-swatch-wrapper { padding: 0; }
+        #colorPicker::-webkit-color-swatch {
+            border: 2px solid rgba(0,0,0,0.1);
+            border-radius: 50%;
+        }
+
+        /* Mobile Optimierungen */
+        @media (max-width: 640px) {
+            .m3-card {
+                padding-left: 12px;
+                padding-right: 12px;
+                gap: 8px;
+                border-radius: 24px;
+            }
+            .hide-mobile {
+                display: none;
+            }
+            .zoom-container {
+                min-width: 50px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- UI Overlay (Responsive Toolbar) -->
+    <div class="fixed top-4 md:top-6 left-1/2 -translate-x-1/2 z-10 flex gap-2 md:gap-4 px-3 md:px-6 py-2 md:py-3 m3-card items-center w-[90%] max-w-fit">
+        
+        <!-- Farbwähler -->
+        <div class="flex items-center gap-2">
+            <span class="text-[10px] font-medium opacity-70 uppercase tracking-wider hide-mobile">Farbe</span>
+            <input type="color" id="colorPicker" value="#6750A4" title="Farbe wählen">
+        </div>
+
+        <div class="h-8 w-[1px] bg-black/10 mx-1"></div>
+
+        <!-- Zoom Info & Zentrieren -->
+        <div class="flex items-center gap-1 md:gap-3">
+            <div class="flex flex-col items-center zoom-container min-w-[55px]">
+                 <span id="zoomLabel" class="text-[11px] font-bold leading-none">100%</span>
+                 <span class="text-[9px] opacity-50 uppercase tracking-tighter">Zoom</span>
+            </div>
+            
+            <button id="resetBtn" class="icon-btn" title="Ansicht zentrieren">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                    <path d="M3 3v5h5"></path>
+                </svg>
+            </button>
+        </div>
+
+        <div class="h-8 w-[1px] bg-black/10 mx-1"></div>
+
+        <!-- Löschen Button -->
+        <button id="clearBtn" class="text-xs md:text-sm font-bold px-3 md:px-5 py-2 hover:bg-black/10 rounded-full transition-all active:scale-95 uppercase tracking-wide">
+            <span class="hide-mobile">Löschen</span>
+            <span class="md:hidden">CLR</span>
+        </button>
+    </div>
+
+    <!-- Hilfetext Unten (Nur auf Desktop sichtbar oder sehr dezent) -->
+    <div class="fixed bottom-6 left-1/2 -translate-x-1/2 pointer-events-none text-center opacity-30 w-full px-4">
+        <p class="text-[10px] md:text-xs">Malen: 1 Finger • Schieben/Zoom: 2 Finger • Rechtsklick: Schieben</p>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="paintCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+        const colorPicker = document.getElementById('colorPicker');
+        const zoomLabel = document.getElementById('zoomLabel');
+        const clearBtn = document.getElementById('clearBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const container = document.getElementById('canvas-container');
+
+        let paths = []; 
+        let currentPath = null;
+        let view = { x: 0, y: 0, zoom: 1 };
+        let isDrawing = false;
+        let isPanning = false;
+        let lastMousePos = { x: 0, y: 0 };
+        let lastTouchDist = 0;
+
+        const MAX_ZOOM = 1e30; 
+        const MIN_ZOOM = 1e-15;
+
+        function init() {
+            window.addEventListener('resize', resize);
+            resize();
+            window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+            // Mouse Events
+            canvas.addEventListener('mousedown', startAction);
+            window.addEventListener('mousemove', moveAction);
+            window.addEventListener('mouseup', endAction);
+            canvas.addEventListener('wheel', handleWheel, { passive: false });
+
+            // Touch Events
+            canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+            canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+            canvas.addEventListener('touchend', endAction);
+            canvas.addEventListener('touchcancel', endAction);
+
+            clearBtn.onclick = () => {
+                paths = [];
+                resetView();
+            };
+            resetBtn.onclick = resetView;
+            render();
+        }
+
+        function resetView() {
+            view = { x: 0, y: 0, zoom: 1 };
+            render();
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            render();
+        }
+
+        function screenToWorld(x, y) {
+            return {
+                x: (x - canvas.width / 2) / view.zoom - view.x,
+                y: (y - canvas.height / 2) / view.zoom - view.y
+            };
+        }
+
+        // Mouse Handlers
+        function startAction(e) {
+            if (e.button === 2) {
+                isPanning = true;
+                container.classList.add('grabbing');
+                lastMousePos = { x: e.clientX, y: e.clientY };
+                return;
+            }
+            if (e.button === 0) {
+                isDrawing = true;
+                const pos = screenToWorld(e.clientX, e.clientY);
+                currentPath = {
+                    color: colorPicker.value,
+                    width: 2 / view.zoom, 
+                    points: [pos]
+                };
+                paths.push(currentPath);
+            }
+        }
+
+        function moveAction(e) {
+            if (isPanning) {
+                const dx = e.clientX - lastMousePos.x;
+                const dy = e.clientY - lastMousePos.y;
+                view.x += dx / view.zoom;
+                view.y += dy / view.zoom;
+                lastMousePos = { x: e.clientX, y: e.clientY };
+                render();
+                return;
+            }
+            if (!isDrawing || !currentPath) return;
+            const pos = screenToWorld(e.clientX, e.clientY);
+            currentPath.points.push(pos);
+            render();
+        }
+
+        function endAction() {
+            isDrawing = false;
+            isPanning = false;
+            container.classList.remove('grabbing');
+            currentPath = null;
+            lastTouchDist = 0;
+        }
+
+        function handleWheel(e) {
+            e.preventDefault();
+            const factor = Math.pow(1.15, -e.deltaY / 120);
+            applyZoom(factor, e.clientX, e.clientY);
+        }
+
+        function applyZoom(factor, centerX, centerY) {
+            const worldPos = screenToWorld(centerX, centerY);
+            let newZoom = view.zoom * factor;
+            if (newZoom < MIN_ZOOM) newZoom = MIN_ZOOM;
+            if (newZoom > MAX_ZOOM) newZoom = MAX_ZOOM;
+            
+            const oldZoom = view.zoom;
+            view.zoom = newZoom;
+            
+            // Re-center around the cursor/pinch center
+            const newScreenPos = {
+                x: (worldPos.x + view.x) * view.zoom + canvas.width / 2,
+                y: (worldPos.y + view.y) * view.zoom + canvas.height / 2
+            };
+            
+            view.x -= (newScreenPos.x - centerX) / view.zoom;
+            view.y -= (newScreenPos.y - centerY) / view.zoom;
+            render();
+        }
+
+        // Touch Handlers
+        function handleTouchStart(e) {
+            e.preventDefault();
+            if (e.touches.length === 2) {
+                isDrawing = false;
+                isPanning = true;
+                // Entferne evtl. angefangene Linien durch Fehl-Touch
+                if (paths.length > 0 && paths[paths.length-1].points.length < 2) {
+                    paths.pop();
+                }
+                
+                lastTouchDist = Math.hypot(
+                    e.touches[0].clientX - e.touches[1].clientX,
+                    e.touches[0].clientY - e.touches[1].clientY
+                );
+                lastMousePos = {
+                    x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+                    y: (e.touches[0].clientY + e.touches[1].clientY) / 2
+                };
+            } else if (e.touches.length === 1) {
+                isDrawing = true;
+                const touch = e.touches[0];
+                const pos = screenToWorld(touch.clientX, touch.clientY);
+                currentPath = {
+                    color: colorPicker.value,
+                    width: 2 / view.zoom, 
+                    points: [pos]
+                };
+                paths.push(currentPath);
+            }
+        }
+
+        function handleTouchMove(e) {
+            e.preventDefault();
+            if (e.touches.length === 2 && isPanning) {
+                const dist = Math.hypot(
+                    e.touches[0].clientX - e.touches[1].clientX,
+                    e.touches[0].clientY - e.touches[1].clientY
+                );
+                const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                
+                // Zoom
+                if (lastTouchDist > 0) {
+                    applyZoom(dist / lastTouchDist, midX, midY);
+                }
+                lastTouchDist = dist;
+                
+                // Pan
+                const dx = midX - lastMousePos.x;
+                const dy = midY - lastMousePos.y;
+                view.x += dx / view.zoom;
+                view.y += dy / view.zoom;
+                lastMousePos = { x: midX, y: midY };
+                
+                render();
+            } else if (e.touches.length === 1 && isDrawing && currentPath) {
+                const touch = e.touches[0];
+                const pos = screenToWorld(touch.clientX, touch.clientY);
+                currentPath.points.push(pos);
+                render();
+            }
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            let zoomDisplay = (view.zoom * 100);
+            zoomLabel.innerText = zoomDisplay > 1e9 ? zoomDisplay.toExponential(1) + "%" : Math.round(zoomDisplay).toLocaleString() + "%";
+
+            ctx.save();
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            ctx.scale(view.zoom, view.zoom);
+            ctx.translate(view.x, view.y);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            paths.forEach(path => {
+                if (path.points.length < 2) return;
+                ctx.beginPath();
+                ctx.strokeStyle = path.color;
+                ctx.lineWidth = path.width;
+                ctx.moveTo(path.points[0].x, path.points[0].y);
+                for (let i = 1; i < path.points.length; i++) {
+                    ctx.lineTo(path.points[i].x, path.points[i].y);
+                }
+                ctx.stroke();
+            });
+            ctx.restore();
+        }
+        init();
+    </script>
+</body>
+</html>
